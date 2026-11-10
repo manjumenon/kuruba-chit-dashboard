@@ -323,7 +323,9 @@ function updateDashboardMetrics(wb){
  const expected=memberCount*contribution;
  const received=sumColumn(receivedSheet,["received amount"]);
  const taken=sumColumn(chitSheet,["total amount taken"]);
- const balance=received-taken;
+ // Match the workbook: ledger payments + received amounts - chit payouts.
+ const ledgerPayments=sumColumn(DATA.payments,["amount paid"]);
+ const balance=ledgerPayments+received-taken;
  const statusIdx=col(chitSheet,["payment status"]);
  const recoverIdx=col(chitSheet,["amount needs to be paid next month"]);
  const recover=(chitSheet.rows||[]).reduce((sum,row)=>{
