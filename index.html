@@ -257,7 +257,7 @@ PREAMBLE
 <main id="main" tabindex="-1">
 <div class="top">
 <div><p class="org-name" lang="kn">ಕುರುಬರ ಸಂಘ, ಎಲ್.ಆರ್. ಪಾಳ್ಯ</p><p class="top-caption">L.R. Palya · Chit Fund</p></div>
-<div class="top-actions"><button id="jumpSearch" class="btn" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>Search records</button><button id="openWorkbook" class="btn" type="button">Open Excel file</button><input id="workbookFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><button id="refreshDashboard" class="btn refresh" type="button"><svg class="icon" aria-hidden="true"><use href="#refresh"/></svg>Refresh Data</button></div>
+<div class="top-actions"><button id="jumpSearch" class="btn" type="button"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></svg>Search records</button><button id="refreshDashboard" class="btn refresh" type="button"><svg class="icon" aria-hidden="true"><use href="#refresh"/></svg>Refresh Data</button></div>
 </div>
 <header class="hero">
 <div class="hero-devotion"><ul class="hero-names" lang="kn"><li>॥ ಶ್ರೀ ಬೀರಲಿಂಗೇಶ್ವರಸ್ವಾಮಿ ಪ್ರಸನ್ನ ॥</li><li>॥ ಶ್ರೀ ದೊಡ್ಡಮ್ಮದೇವಿ ಕೃಪೆ ॥</li><li>॥ ಶ್ರೀ ಅರವೆಲಕ್ಕಮ್ಮದೇವಿ ಕೃಪೆ ॥</li></ul>
@@ -312,10 +312,6 @@ PREAMBLE
 "use strict";
 
 const $ = id => document.getElementById(id);
-const CSV_FILES = {
-  members: "members.csv", received: "chit-received.csv",
-  chit: "monthly-chit.csv", payments: "member-payment.csv"
-};
 const GITHUB_WORKBOOK_URL = "https://raw.githubusercontent.com/manjumenon/kuruba-chit-dashboard/main/LR_CHIT.xlsx";
 const SHEET_NAMES = {
   members: /member register|members/i, received: /received amount|chit received|received/i,
@@ -344,31 +340,9 @@ const text = (id, value) => { $(id).textContent = value; };
 const emptyTable = () => ({ headers:[], rows:[] });
 const emptyData = () => Object.fromEntries(Object.keys(SHEET_NAMES).map(key => [key,emptyTable()]));
 const money = (value, precise = false) => value == null ? "—" : (precise ? preciseCurrency : currency).format(value);
-const expenseSnapshot = {"headers": ["Date (ದಿನಾಂಕ)", "Category (ವರ್ಗ)", "Description (ವಿವರ)", "Payment Method (ಪಾವತಿ ವಿಧಾನ)", "Amount (₹) (ಮೊತ್ತ)", "Notes (ಟಿಪ್ಪಣಿ)"], "rows": [["29 Nov 2026", "", "Kanaka Jayanthi Pooja", "Cash", "5200", ""]]};
-let data = {...emptyData(),expenses:expenseSnapshot};
+let data = emptyData();
 let current = "payments";
 let loadState = "loading";
-
-function parseCSV(value) {
-  const rows = [];
-  let row = [], field = "", quoted = false;
-  const input = value.replace(/^\uFEFF/,"");
-  for (let i = 0; i < input.length; i++) {
-    const char = input[i];
-    if (quoted) {
-      if (char === '"' && input[i+1] === '"') { field += '"'; i++; }
-      else if (char === '"') quoted = false;
-      else field += char;
-    } else if (char === '"') quoted = true;
-    else if (char === ",") { row.push(field); field = ""; }
-    else if (char === "\r" || char === "\n") {
-      if (char === "\r" && input[i+1] === "\n") i++;
-      rows.push([...row,field]); row = []; field = "";
-    } else field += char;
-  }
-  if (field.length || row.length) rows.push([...row,field]);
-  return rows.filter(hasValues);
-}
 
 function hasValues(row) {
   return row.some(value => String(value ?? "").trim() !== "");
@@ -377,11 +351,6 @@ function hasValues(row) {
 function isExpenseHeader(values) {
   const headers = values.map(norm);
   return ["date","description","amount"].every(label => headers.some(header => header === label || header.startsWith(label+" ")));
-}
-
-function expenseCsvTable(rows) {
-  const index = rows.findIndex(isExpenseHeader);
-  return index < 0 ? emptyTable() : {headers:rows[index],rows:rows.slice(index+1)};
 }
 
 function sheetToTable(sheet, workbook, key) {
@@ -502,12 +471,9 @@ function paymentStatus(value,due,today) {
 }
 
 function renderExpenseTotal() {
-  const snapshot = data.expenses === expenseSnapshot;
-  text("expensesTotal",money(sumColumn(data.expenses,["amount"]),true));
-  text("expensesSource",snapshot ? "From the supplied workbook snapshot" : "From the current expense records");
-  if (current === "expenses") {
-    text("recordSubtitle",SECTIONS.expenses[1]+(snapshot ? " · Supplied workbook snapshot" : ""));
-  }
+  const available = data.expenses.headers.length > 0;
+  text("expensesTotal",money(available ? sumColumn(data.expenses,["amount"]) : null,true));
+  text("expensesSource",available ? "From the Expenses sheet in LR_CHIT.xlsx" : "Expenses sheet unavailable");
 }
 
 function renderSummary(metrics) {
@@ -604,7 +570,9 @@ function renderTable() {
   text("rowCount",sheet.headers.length ? matching.length+" of "+records.length+" records" : "");
   if (!sheet.headers.length || !matching.length) {
     const message = loadState === "loading" ? "Loading records…" :
-      !sheet.headers.length ? (current === "expenses" ? "No Expenses sheet is available. Open an Excel file that contains the Expenses sheet." : "No records available for this section. Check the source and refresh.") :
+      !sheet.headers.length ? (loadState === "error"
+        ? "Could not load LR_CHIT.xlsx. Check that it is published beside index.html, then click Refresh Data."
+        : current === "expenses" ? "The published LR_CHIT.xlsx has no readable Expenses sheet." : "No records available for this section.") :
       records.length ? "No records match your search and filters." : "No records have been entered yet.";
     $("tableArea").innerHTML = empty(message);
     return;
@@ -625,70 +593,22 @@ async function fetchData(url) {
   return response;
 }
 
-function showData(loaded) {
-  data = {...loaded,expenses:loaded.expenses?.headers.length ? loaded.expenses : expenseSnapshot};
-  loadState = "ready";
-  renderExpenseTotal();
-  renderSummary(originalMetrics());
-  renderTable();
-}
-
-async function openWorkbook(event) {
-  const input = event.target;
-  const file = input.files[0];
-  if (!file) return;
-  const refresh = $("refreshDashboard");
-  const open = $("openWorkbook");
-  refresh.disabled = open.disabled = true;
-  try {
-    if (!window.XLSX) throw new Error("Excel reader is unavailable. Reload the dashboard with internet access.");
-    const workbook = XLSX.read(await file.arrayBuffer(),{type:"array",cellDates:false});
-    showData(mapWorkbook(workbook));
-    selectSection("expenses",true);
-    text("refreshStatus","Source: "+file.name);
-  } catch (error) {
-    text("refreshStatus",error.message);
-    alert("Could not open the Excel file. "+error.message);
-  } finally {
-    input.value = "";
-    refresh.disabled = open.disabled = false;
-  }
-}
-
 async function refreshData() {
   const refresh = $("refreshDashboard");
-  const open = $("openWorkbook");
-  refresh.disabled = open.disabled = true;
+  refresh.disabled = true;
   text("refreshStatus","Fetching the latest Excel workbook…");
   try {
-    let loaded, source;
-    try {
-      if (!window.XLSX) throw new Error("Excel reader unavailable");
-      const response = await fetchData(GITHUB_WORKBOOK_URL);
-      loaded = mapWorkbook(XLSX.read(await response.arrayBuffer(),{type:"array",cellDates:false}));
-      source = "Excel workbook";
-    } catch (workbookError) {
-      console.warn("Workbook unavailable. Trying CSV files.",workbookError);
-      text("refreshStatus","Workbook unavailable. Loading the CSV snapshot…");
-      const entries = await Promise.all(Object.entries(CSV_FILES).map(async ([key,file]) => {
-        const response = await fetchData(file);
-        const rows = parseCSV(await response.text());
-        if (!rows.length || /^\s*</.test(rows[0][0] ?? "")) throw new Error("Missing CSV data: "+file);
-        return [key,{headers:rows[0],rows:rows.slice(1)}];
-      }));
-      loaded = {...emptyData(),...Object.fromEntries(entries)};
-      try {
-        const response = await fetchData("expenses.csv");
-        const rows = parseCSV(await response.text());
-        loaded.expenses = expenseCsvTable(rows);
-      } catch {
-        // Older CSV snapshots may omit expenses.csv.
-      }
-      source = "CSV snapshot";
-    }
-    showData(loaded);
-    text("refreshStatus","Source: "+source+" · Updated at "+new Intl.DateTimeFormat("en-IN",
-      {hour:"numeric",minute:"2-digit",timeZone:"Asia/Kolkata"}).format(new Date())+" IST");
+    if (!window.XLSX) throw new Error("Excel reader unavailable");
+    // The hosted page reads the workbook deployed beside it. A downloaded HTML
+    // file reads the published GitHub copy because browsers restrict file URLs.
+    const workbookUrl = window.location?.protocol === "file:" ? GITHUB_WORKBOOK_URL : "./LR_CHIT.xlsx";
+    const response = await fetchData(workbookUrl);
+    data = mapWorkbook(XLSX.read(await response.arrayBuffer(),{type:"array",cellDates:false}));
+    loadState = "ready";
+    renderExpenseTotal();
+    renderSummary(originalMetrics());
+    renderTable();
+    text("refreshStatus","Loaded LR_CHIT.xlsx.");
   } catch (error) {
     console.warn("Unable to refresh records.",error);
     if (loadState !== "ready") {
@@ -697,9 +617,9 @@ async function refreshData() {
     }
     text("refreshStatus",loadState === "ready"
       ? "Refresh failed. Showing the last loaded records."
-      : "Payment data could not be loaded. Check the workbook or published CSV files, then select Refresh Data.");
+      : "Could not load LR_CHIT.xlsx. Check that it is published beside index.html, then click Refresh Data.");
   } finally {
-    refresh.disabled = open.disabled = false;
+    refresh.disabled = false;
   }
 }
 
@@ -769,8 +689,6 @@ setInterval(updateNextDue,60_000);
 document.addEventListener("visibilitychange",() => {
   if (!document.hidden) updateNextDue();
 });
-$("openWorkbook").addEventListener("click",() => $("workbookFile").click());
-$("workbookFile").addEventListener("change",openWorkbook);
 document.addEventListener("DOMContentLoaded",refreshData,{once:true});
 </script>
 </body>
